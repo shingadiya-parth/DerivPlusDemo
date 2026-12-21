@@ -174,10 +174,11 @@ export function ConnectionPanel({
           <input
             id="deriv-app-id"
             type="text"
-            inputMode="numeric"
+            autoComplete="off"
+            spellCheck={false}
             value={appId}
-            onChange={(e) => onAppIdChange(e.target.value.replace(/[^\d]/g, ''))}
-            placeholder="1089"
+            onChange={(e) => onAppIdChange(e.target.value.trim())}
+            placeholder="1089 or alphanumeric App ID"
             disabled={isConnected || isBusy}
             className="w-full min-h-[42px] px-3.5 py-2 rounded-lg bg-[#151C27] border border-white/10 text-sm font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-[#10E587]/60 focus:ring-1 focus:ring-[#10E587]/40 disabled:opacity-60"
           />
