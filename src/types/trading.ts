@@ -7,6 +7,13 @@ export type ConnectionState =
   | 'connected'
   | 'error';
 
+export type WsEndpointPreset =
+  | 'derivws_app_id'
+  | 'binaryws_app_id'
+  | 'derivws_no_app_id';
+
+export type PingTestStatus = 'idle' | 'testing' | 'ok' | 'error';
+
 export type MarketSymbol = 'R_10' | 'R_25' | 'R_50' | 'R_75' | 'R_100' | '1HZ75V';
 
 export type TradeDuration = 15 | 30 | 60;
@@ -179,5 +186,6 @@ export interface DerivMessage {
   history?: DerivHistoryPayload;
   buy?: DerivBuyPayload;
   proposal_open_contract?: DerivProposalOpenContractPayload;
+  ping?: string;
   subscription?: { id: string };
 }

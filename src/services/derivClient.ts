@@ -10,7 +10,52 @@ import type {
   MarketSymbol,
   TradeDirection,
   TradeDuration,
+  WsEndpointPreset,
 } from '../types/trading';
+
+export interface WsEndpointOption {
+  id: WsEndpointPreset;
+  label: string;
+  baseUrl: string;
+  usesAppId: boolean;
+}
+
+export const WS_ENDPOINT_OPTIONS: WsEndpointOption[] = [
+  {
+    id: 'derivws_app_id',
+    label: 'ws.derivws.com (?app_id=…) — Legacy v3 default',
+    baseUrl: 'wss://ws.derivws.com/websockets/v3',
+    usesAppId: true,
+  },
+  {
+    id: 'binaryws_app_id',
+    label: 'ws.binaryws.com (?app_id=…) — Binary fallback',
+    baseUrl: 'wss://ws.binaryws.com/websockets/v3',
+    usesAppId: true,
+  },
+  {
+    id: 'derivws_no_app_id',
+    label: 'ws.derivws.com (No app_id parameter)',
+    baseUrl: 'wss://ws.derivws.com/websockets/v3',
+    usesAppId: false,
+  },
+];
+
+export function resolveWsUrl(preset: WsEndpointPreset, appId: string): string {
+  const option = WS_ENDPOINT_OPTIONS.find((o) => o.id === preset) ?? WS_ENDPOINT_OPTIONS[0];
+  if (!option.usesAppId) {
+    return option.baseUrl;
+  }
+  const cleanAppId = encodeURIComponent(appId.trim() || '1089');
+  return `${option.baseUrl}?app_id=${cleanAppId}`;
+}
+
+export interface DerivPingResult {
+  ok: boolean;
+  url: string;
+  latencyMs: number | null;
+  detail: string;
+}
 
 export const DERIV_WS_ENDPOINTS = [
   'wss://ws.derivws.com/websockets/v3',
@@ -92,12 +137,19 @@ export class DerivWebSocketClient {
     return this.currentUrl;
   }
 
-  connect(appId: string) {
+  connect(appId: string, preferredPreset: WsEndpointPreset = 'derivws_app_id') {
     this.disconnect();
     this.manualClose = false;
     this.failedAttempts = [];
-    const cleanAppId = encodeURIComponent(appId.trim() || '1089');
-    const endpoints = DERIV_WS_ENDPOINTS.map((base) => `${base}?app_id=${cleanAppId}`);
+
+    const orderedPresets: WsEndpointPreset[] = [
+      preferredPreset,
+      ...WS_ENDPOINT_OPTIONS.map((o) => o.id).filter((id) => id !== preferredPreset),
+    ];
+    // Deduplicate resolved URLs while preserving selected endpoint first
+    const endpoints = Array.from(
+      new Set(orderedPresets.map((preset) => resolveWsUrl(preset, appId)))
+    );
     this.openEndpoint(endpoints, 0);
   }
 
@@ -420,4 +472,125 @@ export class DerivWebSocketClient {
       this.send({ forget_all: 'ticks' });
     }
   }
+}
+
+/**
+ * Isolated WebSocket ping diagnostic that sends {"ping": 1} WITHOUT requiring
+ * an API token, so users can test whether the chosen endpoint opens cleanly.
+ */
+export function runDerivPingTest(url: string, timeoutMs = 8000): Promise<DerivPingResult> {
+  return new Promise((resolve) => {
+    const startMs = performance.now();
+    let settled = false;
+    let lastErrorDetail = '';
+    let opened = false;
+    let ws: WebSocket | null = null;
+
+    const finish = (result: DerivPingResult) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          try {
+            ws.close(1000, 'Ping test complete');
+          } catch {
+            // Ignore close error
+          }
+        }
+        ws = null;
+      }
+      resolve(result);
+    };
+
+    const timer = window.setTimeout(() => {
+      finish({
+        ok: false,
+        url,
+        latencyMs: null,
+        detail: opened
+          ? `Connected to ${url}, but no pong received within ${timeoutMs / 1000}s.`
+          : `Handshake timeout on ${url} after ${timeoutMs / 1000}s.${
+              lastErrorDetail ? ` (${lastErrorDetail})` : ''
+            }`,
+      });
+    }, timeoutMs);
+
+    try {
+      ws = new WebSocket(url);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      finish({
+        ok: false,
+        url,
+        latencyMs: null,
+        detail: `WebSocket constructor error on ${url}: ${msg}`,
+      });
+      return;
+    }
+
+    ws.onopen = () => {
+      opened = true;
+      try {
+        ws?.send(JSON.stringify({ ping: 1 }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        finish({
+          ok: false,
+          url,
+          latencyMs: null,
+          detail: `Opened ${url}, but failed to send ping: ${msg}`,
+        });
+      }
+    };
+
+    ws.onmessage = (event: MessageEvent) => {
+      const latencyMs = Math.round(performance.now() - startMs);
+      try {
+        const data = JSON.parse(String(event.data)) as DerivMessage;
+        if (data.error) {
+          finish({
+            ok: false,
+            url,
+            latencyMs,
+            detail: `Endpoint responded with API error: ${data.error.message || 'Unknown'}${
+              data.error.code ? ` (${data.error.code})` : ''
+            }`,
+          });
+          return;
+        }
+        if (data.msg_type === 'ping' || data.ping === 'pong') {
+          finish({
+            ok: true,
+            url,
+            latencyMs,
+            detail: `Pong received from ${url} in ${latencyMs} ms (WebSocket reachable, no token required).`,
+          });
+        }
+      } catch {
+        // Ignore non-JSON frames
+      }
+    };
+
+    ws.onerror = (event: Event) => {
+      const state = ws ? readyStateLabel(ws.readyState) : 'CLOSED(3)';
+      lastErrorDetail = `type=${event.type}, readyState=${state}`;
+    };
+
+    ws.onclose = (event: CloseEvent) => {
+      if (settled) return;
+      const reason = event.reason ? `reason="${event.reason}"` : 'reason=none';
+      const errPart = lastErrorDetail ? `, ${lastErrorDetail}` : '';
+      finish({
+        ok: false,
+        url,
+        latencyMs: null,
+        detail: `Closed on ${url} before pong (code=${event.code}, ${reason}, wasClean=${event.wasClean}${errPart})`,
+      });
+    };
+  });
 }

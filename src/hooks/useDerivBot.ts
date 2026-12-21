@@ -8,7 +8,11 @@ import {
   MIN_STAKE,
   getMarketBySymbol,
 } from '../constants/markets';
-import { DerivWebSocketClient } from '../services/derivClient';
+import {
+  DerivWebSocketClient,
+  resolveWsUrl,
+  runDerivPingTest,
+} from '../services/derivClient';
 import { smaCrossoverStrategy } from '../strategies/smaCrossover';
 import type { StrategyEvaluation } from '../strategies/types';
 import type {
@@ -19,6 +23,7 @@ import type {
   ConnectionState,
   DerivAccount,
   MarketSymbol,
+  PingTestStatus,
   RiskConfig,
   SessionStats,
   StopAlert,
@@ -27,6 +32,7 @@ import type {
   TradeDirection,
   TradeDuration,
   TradeRecord,
+  WsEndpointPreset,
 } from '../types/trading';
 
 const MAX_TICKS_BUFFER = 160;
@@ -48,6 +54,9 @@ export function useDerivBot() {
   // Connection & Account (token stays strictly in browser memory for security)
   const [apiToken, setApiToken] = useState('');
   const [appId, setAppId] = useState(DEFAULT_APP_ID);
+  const [wsEndpoint, setWsEndpoint] = useState<WsEndpointPreset>('derivws_app_id');
+  const [pingStatus, setPingStatus] = useState<PingTestStatus>('idle');
+  const [pingMessage, setPingMessage] = useState<string | null>(null);
   const [accountMode, setAccountMode] = useState<AccountMode>('DEMO');
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
   const [connectionError, setConnectionError] = useState<string | null>(null);
@@ -657,11 +666,25 @@ export function useDerivBot() {
       return;
     }
     const cleanAppId = appId.trim() || DEFAULT_APP_ID;
+    const targetUrl = resolveWsUrl(wsEndpoint, cleanAppId);
     setConnectionError(null);
     setConnectionState('connecting');
-    appendActivity('info', `Connecting to Deriv WebSocket (app_id=${cleanAppId})...`);
-    clientRef.current?.connect(cleanAppId);
-  }, [apiToken, appId, appendActivity]);
+    appendActivity('info', `Connecting to Deriv WebSocket (${targetUrl})...`);
+    clientRef.current?.connect(cleanAppId, wsEndpoint);
+  }, [apiToken, appId, wsEndpoint, appendActivity]);
+
+  const runTestPing = useCallback(async () => {
+    const cleanAppId = appId.trim() || DEFAULT_APP_ID;
+    const targetUrl = resolveWsUrl(wsEndpoint, cleanAppId);
+    setPingStatus('testing');
+    setPingMessage(`Sending {"ping": 1} to ${targetUrl}...`);
+    appendActivity('info', `Test Ping started -> ${targetUrl} (no API token required)`);
+
+    const result = await runDerivPingTest(targetUrl, 8000);
+    setPingStatus(result.ok ? 'ok' : 'error');
+    setPingMessage(result.detail);
+    appendActivity(result.ok ? 'info' : 'error', `Test Ping: ${result.detail}`);
+  }, [appId, wsEndpoint, appendActivity]);
 
   const disconnect = useCallback(() => {
     if (isBotRunningRef.current) {
@@ -772,6 +795,11 @@ export function useDerivBot() {
     setApiToken,
     appId,
     setAppId,
+    wsEndpoint,
+    setWsEndpoint,
+    pingStatus,
+    pingMessage,
+    runTestPing,
     accountMode,
     setAccountMode,
     connectionState,

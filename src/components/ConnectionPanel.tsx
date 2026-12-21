@@ -1,12 +1,33 @@
 import { useState } from 'react';
-import { AlertTriangle, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
-import type { AccountMode, ConnectionState, DerivAccount } from '../types/trading';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
+  ShieldCheck,
+  XCircle,
+} from 'lucide-react';
+import { WS_ENDPOINT_OPTIONS, resolveWsUrl } from '../services/derivClient';
+import type {
+  AccountMode,
+  ConnectionState,
+  DerivAccount,
+  PingTestStatus,
+  WsEndpointPreset,
+} from '../types/trading';
 
 interface ConnectionPanelProps {
   apiToken: string;
   onApiTokenChange: (val: string) => void;
   appId: string;
   onAppIdChange: (val: string) => void;
+  wsEndpoint: WsEndpointPreset;
+  onWsEndpointChange: (preset: WsEndpointPreset) => void;
+  pingStatus: PingTestStatus;
+  pingMessage: string | null;
+  onTestPing: () => void;
   accountMode: AccountMode;
   onAccountModeChange: (mode: AccountMode) => void;
   connectionState: ConnectionState;
@@ -23,6 +44,11 @@ export function ConnectionPanel({
   onApiTokenChange,
   appId,
   onAppIdChange,
+  wsEndpoint,
+  onWsEndpointChange,
+  pingStatus,
+  pingMessage,
+  onTestPing,
   accountMode,
   onAccountModeChange,
   connectionState,
@@ -163,6 +189,32 @@ export function ConnectionPanel({
           </p>
         </div>
 
+        {/* WebSocket Endpoint Selector */}
+        <div>
+          <label
+            htmlFor="deriv-ws-endpoint"
+            className="block text-xs font-medium text-slate-400 mb-1.5"
+          >
+            WebSocket Endpoint
+          </label>
+          <select
+            id="deriv-ws-endpoint"
+            value={wsEndpoint}
+            onChange={(e) => onWsEndpointChange(e.target.value as WsEndpointPreset)}
+            disabled={isConnected || isBusy}
+            className="w-full min-h-[42px] px-3 py-2 rounded-lg bg-[#151C27] border border-white/10 text-xs font-mono text-slate-100 focus:outline-none focus:border-[#10E587]/60 focus:ring-1 focus:ring-[#10E587]/40 disabled:opacity-60 cursor-pointer"
+          >
+            {WS_ENDPOINT_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id} className="bg-[#0F141C] text-slate-100">
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1.5 text-[11px] font-mono text-slate-500 break-all">
+            URL: <span className="text-slate-300">{resolveWsUrl(wsEndpoint, appId)}</span>
+          </p>
+        </div>
+
         {/* App ID */}
         <div>
           <label
@@ -179,9 +231,14 @@ export function ConnectionPanel({
             value={appId}
             onChange={(e) => onAppIdChange(e.target.value.trim())}
             placeholder="1089 or alphanumeric App ID"
-            disabled={isConnected || isBusy}
+            disabled={isConnected || isBusy || wsEndpoint === 'derivws_no_app_id'}
             className="w-full min-h-[42px] px-3.5 py-2 rounded-lg bg-[#151C27] border border-white/10 text-sm font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-[#10E587]/60 focus:ring-1 focus:ring-[#10E587]/40 disabled:opacity-60"
           />
+          {wsEndpoint === 'derivws_no_app_id' && (
+            <p className="mt-1 text-[11px] text-slate-500">
+              Disabled while using the endpoint with no <span className="font-mono">app_id</span> parameter.
+            </p>
+          )}
         </div>
 
         {/* Error display */}
@@ -216,29 +273,73 @@ export function ConnectionPanel({
           </div>
         )}
 
-        {/* Connect / Disconnect button */}
-        <button
-          type="submit"
-          disabled={isBusy || (isConnected && isBotRunning)}
-          className={`w-full min-h-[44px] px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-            isConnected
-              ? 'bg-[#151C27] hover:bg-[#1E2736] text-slate-200 border border-white/10'
-              : accountMode === 'REAL'
-              ? 'bg-amber-500 hover:bg-amber-400 text-[#080B10]'
-              : 'bg-sky-500 hover:bg-sky-400 text-[#080B10]'
-          }`}
-        >
-          {isBusy ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-              <span>{connectionState === 'authorizing' ? 'Authorizing...' : 'Connecting...'}</span>
-            </>
-          ) : isConnected ? (
-            <span>Disconnect</span>
-          ) : (
-            <span>Connect to Deriv</span>
-          )}
-        </button>
+        {/* Ping Test Result */}
+        {pingMessage && (
+          <div
+            role="status"
+            className={`p-2.5 rounded-lg border text-[11px] font-mono leading-relaxed break-words flex items-start gap-2 ${
+              pingStatus === 'ok'
+                ? 'bg-[#10E587]/10 border-[#10E587]/30 text-[#8BFFCA]'
+                : pingStatus === 'error'
+                ? 'bg-[#FF4560]/10 border-[#FF4560]/30 text-[#FF8A9B]'
+                : 'bg-sky-500/10 border-sky-500/30 text-sky-200'
+            }`}
+          >
+            {pingStatus === 'ok' ? (
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#10E587]" aria-hidden="true" />
+            ) : pingStatus === 'error' ? (
+              <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#FF4560]" aria-hidden="true" />
+            ) : (
+              <Loader2 className="w-3.5 h-3.5 shrink-0 mt-0.5 animate-spin text-sky-300" aria-hidden="true" />
+            )}
+            <span className="min-w-0 break-words">{pingMessage}</span>
+          </div>
+        )}
+
+        {/* Action buttons: Connect / Disconnect + Test Ping */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button
+            type="submit"
+            disabled={isBusy || (isConnected && isBotRunning)}
+            className={`sm:col-span-2 min-h-[44px] px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap ${
+              isConnected
+                ? 'bg-[#151C27] hover:bg-[#1E2736] text-slate-200 border border-white/10'
+                : accountMode === 'REAL'
+                ? 'bg-amber-500 hover:bg-amber-400 text-[#080B10]'
+                : 'bg-sky-500 hover:bg-sky-400 text-[#080B10]'
+            }`}
+          >
+            {isBusy ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                <span>{connectionState === 'authorizing' ? 'Authorizing...' : 'Connecting...'}</span>
+              </>
+            ) : isConnected ? (
+              <span>Disconnect</span>
+            ) : (
+              <span>Connect to Deriv</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onTestPing}
+            disabled={pingStatus === 'testing'}
+            className="min-h-[44px] px-3 py-2.5 rounded-lg text-xs font-semibold bg-[#151C27] hover:bg-[#1E2736] text-slate-200 border border-white/15 transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
+          >
+            {pingStatus === 'testing' ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                <span>Pinging...</span>
+              </>
+            ) : (
+              <>
+                <Activity className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                <span>Test Ping</span>
+              </>
+            )}
+          </button>
+        </div>
 
         {isConnected && isBotRunning && (
           <p className="text-[11px] text-center text-slate-500">

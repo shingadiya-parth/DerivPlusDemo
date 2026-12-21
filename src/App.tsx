@@ -230,6 +230,11 @@ export default function App() {
                 onApiTokenChange={bot.setApiToken}
                 appId={bot.appId}
                 onAppIdChange={bot.setAppId}
+                wsEndpoint={bot.wsEndpoint}
+                onWsEndpointChange={bot.setWsEndpoint}
+                pingStatus={bot.pingStatus}
+                pingMessage={bot.pingMessage}
+                onTestPing={bot.runTestPing}
                 accountMode={bot.accountMode}
                 onAccountModeChange={bot.setAccountMode}
                 connectionState={bot.connectionState}
