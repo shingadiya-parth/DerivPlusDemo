@@ -1,0 +1,6 @@
+{
+  "name": "Deriv Pulse",
+  "description": "Automatic Deriv binary options trading terminal using the official Deriv WebSocket API with live tick charts, SMA crossover strategy, and automated risk protection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
